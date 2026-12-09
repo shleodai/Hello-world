@@ -161,14 +161,14 @@ def download_chapter(load_html, chapter, max_pages=20):
 
 def make_txt(title, author, chapters):
     cc = OpenCC("t2s")
-    lines = [cc.convert(title.strip())]
+    lines = [cc.convert(title.strip())] if title else []
     if author:
-        lines += ["", "作者：" + cc.convert(author.strip())]
+        lines += ([""] if lines else []) + ["作者：" + cc.convert(author.strip())]
     for chapter, paragraphs in chapters:
         heading = cc.convert(chapter.title.strip())
         if not HEADING_RE.search(heading):
             heading = f"第{chapter.number}章 {heading}"
-        lines += ["", "　" * 8 + heading, ""]
+        lines += ([""] if lines else []) + ["　" * 8 + heading, ""]
         for paragraph in paragraphs:
             content = cc.convert(paragraph.strip())
             lines += ["　　" + content[:33]]
@@ -177,9 +177,25 @@ def make_txt(title, author, chapters):
     return "\n".join(lines).rstrip() + "\n"
 
 
+def cookie_header_from_file(path):
+    raw = path.read_text(encoding="utf-8-sig").strip()
+    if not raw:
+        raise ValueError(f"Cookie 文件为空：{path}")
+    if "\t" in raw:
+        pairs = []
+        for line in raw.splitlines():
+            fields = line.split("\t")
+            if len(fields) >= 2 and fields[0] and fields[1]:
+                pairs.append(f"{fields[0]}={fields[1]}")
+        if not pairs:
+            raise ValueError(f"Cookie 文件没有可用的名称和值：{path}")
+        return "; ".join(pairs)
+    return raw
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--title", required=True, help="书名")
+    parser.add_argument("--title", default="", help="书名，可省略")
     parser.add_argument("--author", default="", help="作者，可省略")
     parser.add_argument("--start", type=int, default=200)
     parser.add_argument("--end", type=int, default=500)
@@ -193,13 +209,13 @@ def main():
         parser.error("章节范围或请求间隔无效")
     if args.output.exists():
         parser.error(f"输出文件已存在：{args.output}")
-    session = requests.Session()
-    session.headers["User-Agent"] = "AuthorizedNovelExporter/1.0 (+manual-use)"
-    if args.cookie_file:
-        session.headers["Cookie"] = args.cookie_file.read_text(encoding="utf-8").strip()
-    load_html = (lambda url: read_saved_html(args.html_dir, url)) if args.html_dir else (lambda url: fetch(session, url, args.delay))
-    catalog_url = urljoin(BOOK_URL, "dir")
     try:
+        session = requests.Session()
+        session.headers["User-Agent"] = "AuthorizedNovelExporter/1.0 (+manual-use)"
+        if args.cookie_file:
+            session.headers["Cookie"] = cookie_header_from_file(args.cookie_file)
+        load_html = (lambda url: read_saved_html(args.html_dir, url)) if args.html_dir else (lambda url: fetch(session, url, args.delay))
+        catalog_url = urljoin(BOOK_URL, "dir")
         catalog = parse_catalog(load_html(catalog_url), catalog_url, args.start, args.end)
         downloaded = []
         args.cache_dir.mkdir(parents=True, exist_ok=True)
